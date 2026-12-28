@@ -2,8 +2,8 @@ import { createHmac } from "node:crypto";
 import { connection } from "next/server";
 
 const API_BASE = "https://apiconnect.angelone.in";
-const SCRIP_MASTER_URL =
-  "https://margincalculator.angelone.in/OpenAPI_File/files/OpenAPIScripMaster.json";
+const SCRIP_SEARCHES = ["GOLD", "SILVER"];
+const SCRIP_SEARCH_GAP_MS = 1_100;
 
 const REFRESH_SECONDS = 5;
 const QUOTE_CACHE_MS = 2_000;
@@ -335,12 +335,12 @@ async function postAngel(path: string, payload: unknown, jwt?: string) {
   const record = readRecord(body);
   if (!record) throw new AngelError("Angel One returned an unexpected response.");
 
-  const status = record.status;
+  const status = record.status ?? record.success;
   const failed = status === false || status === "false" || (!response.ok && status !== true);
   if (failed) {
     throw new AngelError(
       readString(record.message) ?? "Angel One rejected the request.",
-      readString(record.errorcode) ?? undefined,
+      readString(record.errorcode) ?? readString(record.errorCode) ?? undefined,
     );
   }
 
@@ -376,59 +376,62 @@ async function getSession(force = false) {
   return loginInflight;
 }
 
+async function postSecure(path: string, payload: unknown, attempt = 0): Promise<Record<string, unknown>> {
+  const current = await getSession(attempt > 0);
+  try {
+    return await postAngel(path, payload, current.jwt);
+  } catch (error) {
+    if (attempt < 1 && error instanceof AngelError && error.code && AUTH_ERRORS.has(error.code)) {
+      session = null;
+      return postSecure(path, payload, attempt + 1);
+    }
+    throw error;
+  }
+}
+
+async function searchContracts() {
+  const wanted = new Set<string>(CONTRACTS.map((item) => item.name));
+  const contracts = new Map<string, Contract>();
+
+  for (const [index, searchscrip] of SCRIP_SEARCHES.entries()) {
+    if (index > 0) await new Promise((resolve) => setTimeout(resolve, SCRIP_SEARCH_GAP_MS));
+    const response = await postSecure("/rest/secure/angelbroking/order/v1/searchScrip", {
+      exchange: "MCX",
+      searchscrip,
+    });
+    const rows = Array.isArray(response.data) ? response.data : [];
+
+    for (const item of rows) {
+      const record = readRecord(item);
+      if (!record) continue;
+      const symbol = readString(record.tradingsymbol);
+      const token = readToken(record.symboltoken);
+      const match = symbol ? /^([A-Z]+)(\d{2})([A-Z]{3})(\d{2})FUT$/.exec(symbol) : null;
+      if (!symbol || !token || !match || !wanted.has(match[1])) continue;
+      const expiry = `${match[2]}${match[3]}20${match[4]}`;
+      const expiryMs = parseExpiry(expiry);
+      if (expiryMs === null) continue;
+      contracts.set(token, { name: match[1], token, symbol, expiry, expiryMs });
+    }
+  }
+
+  if (contracts.size === 0) {
+    throw new AngelError("No MCX gold or silver futures were found in the contract list.");
+  }
+  return [...contracts.values()];
+}
+
 async function loadContracts() {
   if (scripCache && scripCache.expires > Date.now()) return scripCache.contracts;
 
-  let response: Response;
   try {
-    response = await fetch(SCRIP_MASTER_URL, {
-      cache: "no-store",
-      signal: AbortSignal.timeout(30_000),
-      headers: { Accept: "application/json" },
-    });
-  } catch {
+    const contracts = await searchContracts();
+    scripCache = { expires: Date.now() + SCRIP_CACHE_MS, contracts };
+    return contracts;
+  } catch (error) {
     if (scripCache) return scripCache.contracts;
-    throw new AngelError("Could not download the MCX contract list from Angel One.");
+    throw error;
   }
-
-  if (!response.ok) {
-    if (scripCache) return scripCache.contracts;
-    throw new AngelError("Angel One contract list is unavailable right now.");
-  }
-
-  let body: unknown;
-  try {
-    body = await response.json();
-  } catch {
-    if (scripCache) return scripCache.contracts;
-    throw new AngelError("Angel One contract list could not be read.");
-  }
-
-  if (!Array.isArray(body)) throw new AngelError("Angel One contract list had an unexpected shape.");
-
-  const wanted = new Set<string>(CONTRACTS.map((item) => item.name));
-  const contracts: Contract[] = [];
-  for (const item of body) {
-    const record = readRecord(item);
-    if (!record) continue;
-    if (readString(record.exch_seg) !== "MCX") continue;
-    if (readString(record.instrumenttype) !== "FUTCOM") continue;
-    const name = readString(record.name);
-    const token = readToken(record.token);
-    const symbol = readString(record.symbol);
-    const expiry = readString(record.expiry);
-    if (!name || !token || !symbol || !expiry || !wanted.has(name)) continue;
-    const expiryMs = parseExpiry(expiry);
-    if (expiryMs === null) continue;
-    contracts.push({ name, token, symbol, expiry, expiryMs });
-  }
-
-  if (contracts.length === 0) {
-    throw new AngelError("No MCX gold or silver futures were found in the contract list.");
-  }
-
-  scripCache = { expires: Date.now() + SCRIP_CACHE_MS, contracts };
-  return contracts;
 }
 
 function frontMonth(contracts: Contract[], name: string) {
@@ -481,21 +484,11 @@ function categoriesFromGold(pricePer10g: number): GoldCategory[] {
   }));
 }
 
-async function fetchMarket(tokens: string[], attempt = 0) {
-  const current = await getSession(attempt > 0);
-  try {
-    return await postAngel(
-      "/rest/secure/angelbroking/market/v1/quote/",
-      { mode: "FULL", exchangeTokens: { MCX: tokens } },
-      current.jwt,
-    );
-  } catch (error) {
-    if (attempt < 1 && error instanceof AngelError && error.code && AUTH_ERRORS.has(error.code)) {
-      session = null;
-      return fetchMarket(tokens, attempt + 1);
-    }
-    throw error;
-  }
+function fetchMarket(tokens: string[]) {
+  return postSecure("/rest/secure/angelbroking/market/v1/quote/", {
+    mode: "FULL",
+    exchangeTokens: { MCX: tokens },
+  });
 }
 
 async function loadRates(): Promise<RatesData> {
