@@ -2,7 +2,7 @@
 
 Live MCX gold and silver futures from [Angel One SmartAPI](https://smartapi.angelone.in/docs).
 
-The page follows the front-month GOLD, Gold Mini, SILVER, and Silver Mini contracts. Gold is shown per 10 grams and silver per kg, with the day’s open, high, low, previous close, and best bid/ask. 24K, 22K, 18K, and 14K figures are the metal value scaled from the gold future (995 fine).
+The page follows the front-month GOLD, Gold Mini, SILVER, and Silver Mini contracts. Gold is shown per 10 grams and silver per kg, with the day’s open, high, low, previous close, and best bid/ask. 24K, 22K, 20K, 18K, and 14K figures are the metal value scaled from the gold future (995 fine).
 
 ## Setup
 

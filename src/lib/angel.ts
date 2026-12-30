@@ -28,6 +28,7 @@ const MONTHS: Record<string, number> = {
 export const GOLD_CATEGORIES = [
   { karat: "24K", fineness: 999 },
   { karat: "22K", fineness: 916 },
+  { karat: "20K", fineness: 833 },
   { karat: "18K", fineness: 750 },
   { karat: "14K", fineness: 585 },
 ] as const;

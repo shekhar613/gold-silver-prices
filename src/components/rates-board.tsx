@@ -174,8 +174,8 @@ function Board({
         <section className="mt-10">
           <h2 className="font-serif text-3xl text-paper">Gold categories</h2>
           <p className="mt-1 max-w-2xl text-sm leading-6 text-paper/50">
-            Metal value scaled from {data.baseLabel}, which is 995 fine. 24K is 999, 22K is 916, 18K is 750,
-            and 14K is 585. This is the gold value only, before making charges.
+            Metal value scaled from {data.baseLabel}, which is 995 fine. 24K is 999, 22K is 916, 20K is 833,
+            18K is 750, and 14K is 585. This is the gold value only, before making charges.
           </p>
           <div className="mt-4 grid gap-4 sm:grid-cols-2">
             {data.categories.map((category) => (
